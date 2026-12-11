@@ -4,16 +4,18 @@
  */
 import { useState } from 'react'
 import { useData } from '../../lib/data'
-import { award, awardRule, undoBatch, undoTx, lastUndoableBatch, checkIn, freeHallPass } from '../../lib/actions'
+import { award, awardRule, undoBatch, undoTx, lastUndoableBatch, checkIn, freeHallPass, sell, saleCheck } from '../../lib/actions'
 import { timeStr, passStatus } from '../../lib/dates'
 import { Amt, Overlay, Toast, Icon } from '../../components/ui'
-import type { EarnRule, Student, Tx } from '../../lib/types'
+import type { EarnRule, Student, StoreItem, Tx } from '../../lib/types'
 
 export default function Dashboard() {
   const data = useData()
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<{ text: string; batch: string; key: number } | null>(null)
   const [custom, setCustom] = useState<'bonus' | 'fine' | null>(null)
+  const [selling, setSelling] = useState<Student | null>(null)
+  const [saleToast, setSaleToast] = useState<{ text: string; txId: string; key: number } | null>(null)
 
   const selected = data.students.filter(s => sel.has(s.id))
   const toggle = (id: string) => setSel(prev => {
@@ -26,7 +28,7 @@ export default function Dashboard() {
     const who = rule.wholeClass && selected.length === 0 ? data.students : selected
     if (!who.length) return
     const batch = await awardRule(who, rule)
-    setToast({ text: `${rule.amount < 0 ? '−' + -rule.amount : '+' + rule.amount} ${rule.label} for ${names(who)}`, batch, key: Date.now() })
+    setSaleToast(null); setToast({ text: `${rule.amount < 0 ? '−' + -rule.amount : '+' + rule.amount} ${rule.label} for ${names(who)}`, batch, key: Date.now() })
     setSel(new Set())
   }
 
@@ -72,6 +74,8 @@ export default function Dashboard() {
           <button className="earn-btn fine" disabled={!selected.length} onClick={() => setCustom('fine')}><Icon name="minus" size={18} /> Fine</button>
           <button className="btn" disabled={selected.length !== 1} title="No-charge bathroom pass"
             onClick={async () => { await freeHallPass(selected[0], 5); setSel(new Set()) }}><Icon name="toilet" size={18} /> Free pass</button>
+          <button className="btn" disabled={selected.length !== 1} title="Sell a store item to this student (works while the store is closed)"
+            onClick={() => setSelling(selected[0])}><Icon name="storefront" size={18} /> Sell</button>
         </div>
       </div>
 
@@ -119,9 +123,25 @@ export default function Dashboard() {
         <CustomModal kind={custom} who={names(selected)} onClose={() => setCustom(null)} onApply={async (amount, reason) => {
           const signed = custom === 'fine' ? -amount : amount
           const batch = await award(selected, reason, signed, custom === 'fine' ? 'fine' : 'bonus', undefined, custom !== 'fine')
-          setToast({ text: `${signed > 0 ? '+' : ''}${signed} ${reason} for ${names(selected)}`, batch, key: Date.now() })
+          setSaleToast(null); setToast({ text: `${signed > 0 ? '+' : ''}${signed} ${reason} for ${names(selected)}`, batch, key: Date.now() })
           setCustom(null); setSel(new Set())
         }} />
+      )}
+
+      {selling && (
+        <SellModal s={data.students.find(x => x.id === selling.id) || selling} onClose={() => setSelling(null)}
+          onSold={(item, txId) => {
+            setToast(null)
+            setSaleToast({ text: `Sold ${item.label} to ${selling.name} (−${item.price})`, txId, key: Date.now() })
+            setSelling(null); setSel(new Set())
+          }} />
+      )}
+
+      {saleToast && (
+        <Toast key={saleToast.key} onDone={() => setSaleToast(null)}>
+          <span className="row"><Icon name="check" size={16} light />{saleToast.text}</span>
+          <button onClick={() => { const t = data.todayTx.find(x => x.id === saleToast.txId); if (t) undoTx([t]); setSaleToast(null) }}>Undo</button>
+        </Toast>
       )}
 
       {toast && (
@@ -189,4 +209,61 @@ function feed(txs: Tx[]) {
     })
   }
   return out
+}
+
+/** Pick a store item, see any warnings, sell it. */
+function SellModal({ s, onClose, onSold }: { s: Student; onClose: () => void; onSold: (item: StoreItem, txId: string) => void }) {
+  const data = useData()
+  const [pick, setPick] = useState<StoreItem | null>(null)
+  const [busy, setBusy] = useState(false)
+  const items = data.items.filter(i => i.tier !== 'daily' && (i.active || i.tier === 'saver'))
+  const check = pick ? saleCheck(data, s, pick) : null
+  return (
+    <Overlay onClose={onClose}>
+      <div className="modal wide">
+        <div className="row" style={{ marginBottom: 4 }}>
+          <h2 className="grow">Sell to {s.name}</h2>
+          <span className="slate">Balance <Amt n={s.balance} className={s.balance < 0 ? 'neg' : ''} /></span>
+        </div>
+        {!pick ? (
+          <>
+            <p className="slate" style={{ fontSize: 14, marginBottom: 12 }}>Works even while the store is closed. It's logged like a normal purchase.</p>
+            <div className="sell-grid">
+              {items.map(i => {
+                const c = saleCheck(data, s, i)
+                return (
+                  <button key={i.id} className={`sell-item ${c.block ? 'blocked' : c.warn.length ? 'warn' : ''}`} disabled={!!c.block} onClick={() => setPick(i)}>
+                    <Icon name={i.icon} size={28} />
+                    <span className="grow" style={{ textAlign: 'left' }}>
+                      <b>{i.label}</b>
+                      <small>{c.block ? c.block.replace(`${s.name} is `, '') : c.warn[0] || (i.tier === 'saver' ? 'Buy-in' : 'Ready')}</small>
+                    </span>
+                    <Amt n={i.price} />
+                  </button>
+                )
+              })}
+            </div>
+            <button className="btn block" style={{ marginTop: 16 }} onClick={onClose}>Cancel</button>
+          </>
+        ) : (
+          <div style={{ textAlign: 'center' }}>
+            <Icon name={pick.icon} size={56} />
+            <h2 style={{ marginTop: 6 }}>{pick.label}</h2>
+            <p className="slate" style={{ margin: '6px 0 14px' }}>
+              {s.name} pays <Amt n={pick.price} />
+              {pick.tier === 'saver' && (data.banks[s.id]?.[pick.id] || 0) > 0 && <> (banked credits first)</>}
+            </p>
+            {check?.warn.map(w => <div key={w} className="sell-warn">{w}</div>)}
+            <div className="row" style={{ marginTop: 18 }}>
+              <button className="btn lg grow" onClick={() => setPick(null)}>Back</button>
+              <button className="btn lg green grow" disabled={busy || !!check?.block} onClick={async () => {
+                setBusy(true); const id = await sell(data, s, pick); setBusy(false)
+                if (id) onSold(pick, id)
+              }}>{check?.warn.length ? 'Sell anyway' : 'Sell'}</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Overlay>
+  )
 }

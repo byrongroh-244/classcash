@@ -173,16 +173,16 @@ export async function bankToward(data: Data, s: Student, item: StoreItem, amount
 }
 
 /** Buy a buy-in item: banked credits first, the rest from balance; student goes on the list. */
-async function buyIn(data: Data, s: Student, item: StoreItem): Promise<boolean> {
+async function buyIn(data: Data, s: Student, item: StoreItem, byTeacher = false): Promise<string | null> {
   const bankUsed = Math.min(banked(data, s.id, item.id), item.price)
   const fromBalance = item.price - bankUsed
   if (fromBalance > 0) {
     const res = await db.transaction(`students/${s.id}/balance`, (cur: number | null) => {
       if (cur === null) return cur
-      if (cur < fromBalance) return undefined
+      if (cur < fromBalance && !byTeacher) return undefined
       return cur - fromBalance
     })
-    if (!res.committed) return false
+    if (!res.committed) return null
   }
   const id = db.newKey()
   const ts = Date.now()
@@ -190,12 +190,12 @@ async function buyIn(data: Data, s: Student, item: StoreItem): Promise<boolean> 
     [`tx/${id}`]: {
       studentId: s.id, studentName: s.name, amount: -fromBalance, earnDelta: 0, bankUsed,
       kind: 'spend', label: bankUsed ? `${item.label} (${bankUsed} banked${fromBalance ? ` + ${fromBalance}` : ''})` : item.label,
-      refId: item.id, by: 'student', date: dateStr(new Date(ts)), ts,
+      refId: item.id, by: byTeacher ? 'teacher' : 'student', date: dateStr(new Date(ts)), ts,
     },
     [`banks/${s.id}/${item.id}`]: bankUsed ? INC(-bankUsed) : null,
     [`lists/${item.id}/${s.id}`]: { name: s.name, ts, txId: id },
   })
-  return true
+  return id
 }
 
 /** Teacher: take one student off an item's list (they've used it). No refund. */
@@ -211,24 +211,55 @@ export async function clearList(itemId: string) {
 export async function buy(data: Data, s: Student, item: StoreItem): Promise<boolean> {
   const check = canBuy(data, s, item)
   if (!check.ok) return false
-  if (item.tier === 'saver') return buyIn(data, s, item)
-  // Take the money with a transaction so a double tap can't charge twice or go negative.
+  if (item.tier === 'saver') return !!(await buyIn(data, s, item))
+  return !!(await charge(s, item, false))
+}
+
+/** Take the money (a transaction, so a double tap can't charge twice) and record the purchase. */
+async function charge(s: Student, item: StoreItem, byTeacher: boolean): Promise<string | null> {
   const res = await db.transaction(`students/${s.id}/balance`, (cur: number | null) => {
     if (cur === null) return cur
-    if (cur < item.price) return undefined
+    if (cur < item.price && !byTeacher) return undefined   // students can't go below zero
     return cur - item.price
   })
-  if (!res.committed) return false
+  if (!res.committed) return null
   const u: Record<string, unknown> = {}
   const id = db.newKey()
   u[`tx/${id}`] = {
     studentId: s.id, studentName: s.name, amount: -item.price, earnDelta: 0,
-    kind: 'spend', label: item.label, refId: item.id, by: 'student', date: dateStr(), ts: Date.now(),
+    kind: 'spend', label: item.label, refId: item.id, by: byTeacher ? 'teacher' : 'student', date: dateStr(), ts: Date.now(),
     ...(item.hallMinutes ? { hall: true } : {}),
   }
   if (item.hallMinutes) u[`hall/${s.id}`] = { studentId: s.id, name: s.name, label: item.label, start: Date.now(), minutes: item.hallMinutes }
   await db.update(u)
-  return true
+  return id
+}
+
+// ─── Teacher: sell an item to a student (works while the store is closed) ────
+
+/**
+ * What's worth knowing before you sell. `block` = can't be done (already out on a
+ * pass, already on the list); `warn` = you can still sell (over the limit, hall full,
+ * balance will go below zero).
+ */
+export function saleCheck(data: Data, s: Student, item: StoreItem): { block?: string; warn: string[] } {
+  const warn: string[] = []
+  if (item.hallMinutes && data.hall.some(h => h.studentId === s.id)) return { block: `${s.name} is already out on a hall pass.`, warn }
+  if (item.tier === 'saver' && onList(data, s.id, item.id)) return { block: `${s.name} is already on the ${item.label} list.`, warn }
+  if (item.limitCount) {
+    const used = usedCount(data, s.id, item)
+    if (used >= item.limitCount) warn.push(`Already used ${used} ${item.limitPeriod === 'week' ? 'this week' : 'today'} (limit ${item.limitCount}).`)
+  }
+  if (item.hallMinutes && data.hall.length >= data.settings.maxInHall) warn.push(`The hall is full (${data.hall.map(h => h.name).join(', ')} out).`)
+  const have = (item.tier === 'saver' ? banked(data, s.id, item.id) : 0) + s.balance
+  if (have < item.price) warn.push(`Only has ${have}. Their balance will go to ${have - item.price}.`)
+  return { warn }
+}
+
+/** Sell as the teacher. Returns the new transaction id (for undo), or null if it couldn't be done. */
+export async function sell(data: Data, s: Student, item: StoreItem): Promise<string | null> {
+  if (saleCheck(data, s, item).block) return null
+  return item.tier === 'saver' ? buyIn(data, s, item, true) : charge(s, item, true)
 }
 
 
