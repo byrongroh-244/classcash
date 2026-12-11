@@ -24,7 +24,7 @@ export default function Teacher({ onLock }: { onLock: () => void }) {
   useIdle(data.settings.teacherTimeoutMin * 60, onLock)
 
   return (
-    <div className="screen">
+    <div className="screen teacher-mode">
       <DemoBanner />
       <div className="topbar" style={{ gap: 16 }}>
         <h1 style={{ fontSize: 20 }}>Teacher</h1>
