@@ -7,7 +7,7 @@ import { db, INC } from './db'
 import { dateStr } from './dates'
 import type { Student, EarnRule, StoreItem, Tx, TxKind, Settings } from './types'
 import type { Data } from './data'
-import { usedCount, banked, onList, dailyColumns } from './data'
+import { usedCount, banked, onList, dailyColumns, isLocked } from './data'
 
 type NewTx = Omit<Tx, 'id' | 'date' | 'ts'>
 
@@ -70,9 +70,32 @@ export async function saveDaily(data: Data, want: Record<string, Record<string, 
       }
     }
   }
+  // Phone lock: earning-item boxes checked (so they're here) but the phone box unchecked → locked today.
+  // Re-checking the phone box (or marking them absent) and saving again lifts an automatic lock.
+  let locked = 0
+  const { phoneLockOn, phoneLockRule } = data.settings
+  if (phoneLockOn && daily.some(r => r.id === phoneLockRule)) {
+    for (const s of data.students) {
+      const present = daily.some(r => r.amount > 0 && r.id !== phoneLockRule && want[s.id]?.[r.id])
+      const phoneOk = !!want[s.id]?.[phoneLockRule]
+      const lockedToday = isLocked(data, s)
+      if (present && !phoneOk) {
+        if (!lockedToday) { u[`students/${s.id}/lock`] = { date: data.today, reason: 'Phone not on the charger', auto: true }; locked++ }
+      } else if (lockedToday && s.lock?.auto) {
+        u[`students/${s.id}/lock`] = null
+      }
+    }
+  }
   u[`daily/${data.today}/_saved`] = Date.now()
   await db.update(u)
-  return { paid, reversed }
+  return { paid, reversed, locked }
+}
+
+/** Teacher: lock or unlock accounts for the rest of today. */
+export async function setLock(data: Data, students: Student[], on: boolean) {
+  const u: Record<string, unknown> = {}
+  for (const s of students) u[`students/${s.id}/lock`] = on ? { date: data.today, reason: 'Locked by teacher' } : null
+  await db.update(u)
 }
 
 // ─── Undo ────────────────────────────────────────────────────────────────────
@@ -118,6 +141,7 @@ export type BuyCheck = { ok: true } | { ok: false; reason: string; short: string
 
 export function canBuy(data: Data, s: Student, item: StoreItem): BuyCheck {
   if (!data.settings.storeOpen) return { ok: false, reason: 'The store is closed right now.', short: 'Store closed' }
+  if (isLocked(data, s)) return { ok: false, reason: 'Your account is locked today.', short: 'Account locked' }
   if (!item.active) return { ok: false, reason: 'This item is not available right now.', short: 'Unavailable' }
   if (item.limitCount) {
     const used = usedCount(data, s.id, item)
@@ -154,7 +178,7 @@ export function bankRoom(data: Data, s: Student, item: StoreItem) {
 /** Lock credits toward a buy-in item. Only an undo (teacher) can take them back out. */
 export async function bankToward(data: Data, s: Student, item: StoreItem, amount: number): Promise<boolean> {
   const n = Math.min(amount, item.price - banked(data, s.id, item.id))
-  if (n <= 0 || !data.settings.storeOpen) return false
+  if (n <= 0 || !data.settings.storeOpen || isLocked(data, s)) return false
   const res = await db.transaction(`students/${s.id}/balance`, (cur: number | null) => {
     if (cur === null) return cur
     if (cur < n) return undefined
@@ -251,6 +275,7 @@ export function saleCheck(data: Data, s: Student, item: StoreItem): { block?: st
     if (used >= item.limitCount) warn.push(`Already used ${used} ${item.limitPeriod === 'week' ? 'this week' : 'today'} (limit ${item.limitCount}).`)
   }
   if (item.hallMinutes && data.hall.length >= data.settings.maxInHall) warn.push(`The hall is full (${data.hall.map(h => h.name).join(', ')} out).`)
+  if (isLocked(data, s)) warn.push(`${s.name}'s account is locked today (${s.lock?.reason?.toLowerCase()}).`)
   const have = (item.tier === 'saver' ? banked(data, s.id, item.id) : 0) + s.balance
   if (have < item.price) warn.push(`Only has ${have}. Their balance will go to ${have - item.price}.`)
   return { warn }

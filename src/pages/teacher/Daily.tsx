@@ -5,7 +5,7 @@
  * applied as differences (newly checked → paid, unchecked → taken back).
  */
 import { useEffect, useMemo, useState } from 'react'
-import { useData, dailyColumns } from '../../lib/data'
+import { useData, dailyColumns, isLocked } from '../../lib/data'
 import { saveDaily } from '../../lib/actions'
 import { shortDate } from '../../lib/dates'
 import { Toast, Icon } from '../../components/ui'
@@ -64,7 +64,7 @@ export default function Daily() {
     setBusy(true)
     const res = await saveDaily(data, want)
     setBusy(false); setDirty(false)
-    setToast(`Paid ${res.paid} daily credit${res.paid === 1 ? '' : 's'}${res.reversed ? `, took back ${res.reversed}` : ''}`)
+    setToast(`Paid ${res.paid} daily credit${res.paid === 1 ? '' : 's'}${res.reversed ? `, took back ${res.reversed}` : ''}${res.locked ? ` · ${res.locked} account${res.locked === 1 ? '' : 's'} locked (phone)` : ''}`)
   }
 
   if (!rules.length) return <div className="section slate">No daily items. Add some in <b>Store & earning</b> (set type to "Daily").</div>
@@ -104,7 +104,7 @@ export default function Daily() {
               const any = rules.some(r => r.amount >= 0 && want[s.id]?.[r.id])
               return (
                 <tr key={s.id}>
-                  <td>{s.name}</td>
+                  <td>{s.name}{isLocked(data, s) && <span className="lock-tag" title={s.lock?.reason}><Icon name="lock-simple" size={13} /> locked</span>}</td>
                   {rules.map(r => {
                     const on = !!want[s.id]?.[r.id]
                     const paid = !!data.daily[s.id]?.[r.id]

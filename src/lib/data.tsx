@@ -184,3 +184,6 @@ export function dailyColumns(data: Data): EarnRule[] {
     .map(i => ({ id: i.id, label: i.label, amount: -i.price, kind: 'daily', icon: i.icon, order: 1000 + (i.order || 0) }))
   return [...data.rules.filter(r => r.kind === 'daily'), ...charges]
 }
+
+/** Locked today? (A lock from an earlier day has expired.) */
+export const isLocked = (data: Data, s: { lock?: { date: string } }) => s.lock?.date === data.today

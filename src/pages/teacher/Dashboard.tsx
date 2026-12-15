@@ -3,8 +3,8 @@
  * Right side: who's in the hall and everything that's happened today.
  */
 import { useState } from 'react'
-import { useData } from '../../lib/data'
-import { award, awardRule, undoBatch, undoTx, lastUndoableBatch, checkIn, freeHallPass, sell, saleCheck } from '../../lib/actions'
+import { useData, isLocked } from '../../lib/data'
+import { award, awardRule, undoBatch, undoTx, lastUndoableBatch, checkIn, freeHallPass, sell, saleCheck, setLock } from '../../lib/actions'
 import { timeStr, passStatus } from '../../lib/dates'
 import { Amt, Overlay, Toast, Icon } from '../../components/ui'
 import type { EarnRule, Student, StoreItem, Tx } from '../../lib/types'
@@ -50,9 +50,10 @@ export default function Dashboard() {
             {data.students.map(s => {
               const on = sel.has(s.id)
               return (
-                <button key={s.id} className={`stu-tile ${on ? 'sel' : ''}`} onClick={() => toggle(s.id)}>
+                <button key={s.id} className={`stu-tile ${on ? 'sel' : ''} ${isLocked(data, s) ? 'locked' : ''}`} onClick={() => toggle(s.id)}>
                   {on && <span className="check"><Icon name="check" size={13} light /></span>}
                   {data.hall.some(h => h.studentId === s.id) && <span className="hall"><Icon name="person-simple-walk" size={16} /></span>}
+                  {isLocked(data, s) && <span className="lockb" title={s.lock?.reason}><Icon name="lock-simple" size={14} /></span>}
                   <div className="n">{s.name}</div>
                   <Amt n={s.balance} className={s.balance < 0 ? 'neg' : 'slate'} />
                 </button>
@@ -76,6 +77,15 @@ export default function Dashboard() {
             onClick={async () => { await freeHallPass(selected[0], 5); setSel(new Set()) }}><Icon name="toilet" size={18} /> Free pass</button>
           <button className="btn" disabled={selected.length !== 1} title="Sell a store item to this student (works while the store is closed)"
             onClick={() => setSelling(selected[0])}><Icon name="storefront" size={18} /> Sell</button>
+          {(() => {
+            const allLocked = selected.length > 0 && selected.every(s => isLocked(data, s))
+            return (
+              <button className="btn" disabled={!selected.length} title="Locked accounts can't shop or bank until tomorrow"
+                onClick={async () => { await setLock(data, selected, !allLocked); setSel(new Set()) }}>
+                <Icon name="lock-simple" size={18} /> {allLocked ? 'Unlock' : 'Lock'}
+              </button>
+            )
+          })()}
         </div>
       </div>
 

@@ -15,6 +15,9 @@ export interface Settings {
   cheerKiosk: boolean
   /** Closed = the front iPad shows the leaderboard and nothing can be bought. */
   storeOpen: boolean
+  /** Lock a student's account for the day when this daily item (Phone on charger) is left unchecked. */
+  phoneLockOn: boolean
+  phoneLockRule: string
   /** Optional 4-digit code that opens any student's account at their passcode prompt ('' = off). */
   masterPin: string
   /** When balances were last reset — the weekly leaderboard only counts what's earned after it. */
@@ -53,6 +56,8 @@ export interface Student {
   createdAt: number
   /** Position in lists, set when the teacher reorders students (unset = A→Z). */
   order?: number
+  /** Account locked for one day (can't shop or bank). Clears itself the next day. */
+  lock?: { date: string; reason: string; auto?: boolean }
 }
 
 export interface EarnRule {

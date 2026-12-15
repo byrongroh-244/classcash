@@ -26,6 +26,24 @@ export default function SettingsPage() {
           <Field s={s} k="teacherTimeoutMin" label="Teacher mode auto-lock (minutes)" num />
         </div>
 
+        <h2>Phone lock</h2>
+        <div className="card" style={{ padding: 18, marginBottom: 24 }}>
+          <p className="slate" style={{ fontSize: 14, marginBottom: 12 }}>
+            When you pay the daily check-off, anyone who's present but has this box unchecked is locked for the rest of the day:
+            they can't shop or bank, but they still earn. Absent students aren't locked. Re-check the box and tap Update to lift it,
+            or use Lock / Unlock on the Dashboard any time.
+          </p>
+          <Toggle on={s.phoneLockOn} label="Lock accounts when the phone box is unchecked" onChange={v => saveSettings({ phoneLockOn: v })} />
+          {s.phoneLockOn && (
+            <label className="field" style={{ marginTop: 8, maxWidth: 360 }}>
+              <span>Daily item that means "phone is put away"</span>
+              <select className="input" value={s.phoneLockRule} onChange={e => saveSettings({ phoneLockRule: e.target.value })}>
+                {data.rules.filter(r => r.kind === 'daily' && r.amount > 0).map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+
         <h2>Hall passes</h2>
         <div className="card" style={{ padding: 18, marginBottom: 24 }}>
           <p className="slate" style={{ fontSize: 14, marginBottom: 12 }}>

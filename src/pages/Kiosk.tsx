@@ -4,7 +4,7 @@
  * so there's no other URL to swipe back to.
  */
 import { useEffect, useRef, useState } from 'react'
-import { useData, leaderboard } from '../lib/data'
+import { useData, leaderboard, isLocked } from '../lib/data'
 import { updateStudent, saveSettings, checkIn } from '../lib/actions'
 import { passStatus } from '../lib/dates'
 import { DemoBanner, PinPad, Icon, Toast, SlideToConfirm } from '../components/ui'
@@ -23,6 +23,7 @@ export default function Kiosk() {
   const [newCode, setNewCode] = useState('')
   const [loggedIn, setLoggedIn] = useState<string | null>(null)
   const [welcome, setWelcome] = useState<{ name: string; minutes: number; fined: number } | null>(null)
+  const [lockedMsg, setLockedMsg] = useState<{ name: string; reason: string } | null>(null)
   const storeOpen = data.settings.storeOpen
   // This iPad's own choice while the store is open: the name screen, or the leaderboard.
   // Remembered on this device only; the other iPad isn't affected.
@@ -76,6 +77,8 @@ export default function Kiosk() {
       if (res) setWelcome({ name, ...res })
       return
     }
+    const st = data.students.find(s => s.id === id)
+    if (st && isLocked(data, st)) { setLockedMsg({ name: st.name, reason: st.lock?.reason || '' }); return }
     if (storeOpen) setLoggedIn(id)
   }
 
@@ -124,7 +127,10 @@ export default function Kiosk() {
         )}
   </>
 
-  const welcomeScreen = welcome && <WelcomeBack {...welcome} onDone={() => setWelcome(null)} />
+  const welcomeScreen = <>
+    {welcome && <WelcomeBack {...welcome} onDone={() => setWelcome(null)} />}
+    {lockedMsg && <LockedScreen {...lockedMsg} onDone={() => setLockedMsg(null)} />}
+  </>
 
   // One tap on their name button = checked back in from the hall (no passcode).
   const quickCheckIn = async (id: string) => {
@@ -162,9 +168,10 @@ export default function Kiosk() {
             ) : (
               <div className="name-grid">
                 {data.students.map(s => (
-                  <button key={s.id} className="name-tile" onClick={() => tap(s)}>
+                  <button key={s.id} className={`name-tile ${isLocked(data, s) ? 'locked' : ''}`} onClick={() => tap(s)}>
                     {s.name}
                     {data.hall.some(h => h.studentId === s.id) && <span className="badge"><Icon name="person-simple-walk" size={18} /></span>}
+                    {isLocked(data, s) && <span className="badge left"><Icon name="lock-simple" size={16} /></span>}
                   </button>
                 ))}
               </div>
@@ -251,6 +258,19 @@ function WelcomeBack({ name, minutes, fined, onDone }: { name: string; minutes: 
       <div style={{ fontSize: 26, fontWeight: 600 }}>You were out {minutes} min</div>
       {fined > 0 && <div style={{ fontSize: 22 }}>Late return: −{fined} credits</div>}
       <Toast onDone={onDone} ms={5000}><span>Checked back in</span></Toast>
+    </div>
+  )
+}
+
+/** Shown when a locked student signs in. */
+function LockedScreen({ name, reason, onDone }: { name: string; reason: string; onDone: () => void }) {
+  return (
+    <div className="screen done-screen late" style={{ position: 'fixed', inset: 0, zIndex: 120 }} onClick={onDone}>
+      <Icon name="lock-simple" size={90} light />
+      <div className="serif" style={{ fontSize: 42, fontWeight: 700 }}>{name}, your account is locked today</div>
+      {reason && <div style={{ fontSize: 24, fontWeight: 600 }}>{reason}</div>}
+      <div style={{ fontSize: 18, opacity: .9 }}>You're still earning credits. You can shop again tomorrow, or talk to your teacher.</div>
+      <Toast onDone={onDone} ms={6000}><span>Account locked</span></Toast>
     </div>
   )
 }

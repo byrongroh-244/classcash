@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS: Settings = {
   cheerBoard: true,
   cheerKiosk: true,
   storeOpen: true,
+  phoneLockOn: true,
+  phoneLockRule: 'r_phone',
   masterPin: '',
   hallFineOn: false,
   hallFineAfterMin: 10,
